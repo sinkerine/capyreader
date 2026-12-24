@@ -17,11 +17,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -43,6 +45,31 @@ import com.jocmp.capy.MarkRead
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import java.time.LocalDateTime
+
+// LazyColumn only looks up stable keys near the viewport. A large refresh can
+// move the visible article outside that window, even when it's still loaded.
+@Composable
+fun PreserveArticlePosition(articles: LazyPagingItems<Article>, listState: LazyListState) {
+    val snapshot = articles.itemSnapshotList
+    val previous = remember(listState) { mutableStateOf(snapshot, referentialEqualityPolicy()) }
+    if (previous.value !== snapshot) {
+        SideEffect {
+            previous.value = snapshot
+            val index = listState.firstVisibleItemIndex
+            val id = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+                as? String ?: return@SideEffect
+            if (snapshot.getOrNull(index)?.id == id) return@SideEffect
+
+            val loadedIndex = snapshot.items.indexOfFirst { it.id == id }
+            if (loadedIndex >= 0) {
+                listState.requestScrollToItem(
+                    snapshot.placeholdersBefore + loadedIndex,
+                    listState.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun ArticleList(
@@ -138,7 +165,7 @@ fun ScrollToSelectedArticleEffect(
 ) {
     val isSinglePane = isSinglePane()
 
-    LaunchedEffect(selectedArticleKey, isSinglePane, articles.itemCount) {
+    LaunchedEffect(selectedArticleKey, isSinglePane, articles.itemCount > 0) {
         if (isSinglePane) return@LaunchedEffect
         val id = selectedArticleKey ?: return@LaunchedEffect
         val index = articles.itemSnapshotList.indexOfFirst { it?.id == id }

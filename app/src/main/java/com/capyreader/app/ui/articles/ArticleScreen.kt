@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -249,7 +248,6 @@ fun ArticleScreen(
         val newArticles = rememberNewArticlesIndicator(
             articles = presentedArticles,
             listState = listState,
-            enabled = !viewModel.markReadOnScrollEnabled,
         )
 
         val (scrolledFilter, setScrolledFilter) = rememberSaveable(
@@ -258,7 +256,9 @@ fun ArticleScreen(
 
         val presentedFilter = presentedArticles.filter
 
-        if (presentedFilter != scrolledFilter) {
+        if (presentedFilter == scrolledFilter) {
+            PreserveArticlePosition(articles, listState)
+        } else {
             SideEffect {
                 listState.requestScrollToItem(0)
                 setScrolledFilter(presentedFilter)
@@ -846,23 +846,8 @@ private fun MarkReadOnScrollEffect(
 
     val currentArticles by rememberUpdatedState(articles)
     val currentHighWaterMark by rememberUpdatedState(scrollHighWaterMark)
-    var lastItemCount by remember { mutableIntStateOf(0) }
 
     if (enabled) {
-        LaunchedEffect(listState) {
-            snapshotFlow { currentArticles.itemCount }
-                .filter { it > 0 }
-                .distinctUntilChanged()
-                .collect { itemCount ->
-                    val previousItemCount = lastItemCount
-                    lastItemCount = itemCount
-
-                    if (previousItemCount > 0 && itemCount != previousItemCount) {
-                        listState.scrollToItem(0)
-                    }
-                }
-        }
-
         LaunchedEffect(listState) {
             snapshotFlow { currentArticles.itemCount }
                 .distinctUntilChanged()
@@ -873,9 +858,11 @@ private fun MarkReadOnScrollEffect(
             snapshotFlow {
                 listState.firstVisibleItemIndex - 1
             }
-                .distinctUntilChanged()
+                // A prepend can change the index without the reader scrolling past anything.
+                .filter { listState.isScrollInProgress && listState.lastScrolledForward }
                 .debounce(500)
                 .collect { scrolledPastIndex ->
+                    if (listState.firstVisibleItemIndex - 1 != scrolledPastIndex) return@collect
                     CapyLog.debug(
                         "mark_read_on_scroll:collect", mapOf(
                             "scrolledPastIndex" to scrolledPastIndex,

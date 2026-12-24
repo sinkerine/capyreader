@@ -77,14 +77,21 @@ class MarkReadOnScrollTest {
             repeat(2) { swipeUp() }
             SystemClock.sleep(SETTLE_MILLIS)
 
+            val anchor = device.findObjects(By.textStartsWith("Seed article ")).let { it[it.size / 2] }
+            val title = anchor.text
+            val top = anchor.visibleBounds.top
             release.complete(Unit)
 
-            assertTrue(waitForText("Fresh article 1"))
+            val pill = string(R.string.article_list_new_articles_pill)
+            assertTrue(waitForText(pill))
             SystemClock.sleep(SETTLE_MILLIS)
 
+            assertEquals(top, device.findObject(By.text(title)).visibleBounds.top)
             assertEquals(emptyList<String>(), readIDs(fresh))
             assertTrue(readBeforeRefresh.all(delegate::isRead))
 
+            device.findObject(By.text(pill)).click()
+            assertTrue(waitForText("Fresh article 1"))
             swipeUp()
 
             assertTrue(
