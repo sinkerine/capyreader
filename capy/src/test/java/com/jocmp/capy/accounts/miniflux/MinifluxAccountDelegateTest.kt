@@ -3,8 +3,11 @@ package com.jocmp.capy.accounts.miniflux
 import com.jocmp.capy.AccountDelegate
 import com.jocmp.capy.AccountPreferences
 import com.jocmp.capy.ArticleFilter
+import com.jocmp.capy.ArticleStatus
 import com.jocmp.capy.InMemoryDataStore
 import com.jocmp.capy.InMemoryDatabaseProvider
+import com.jocmp.capy.MarkRead
+import com.jocmp.capy.articles.SortOrder
 import com.jocmp.capy.accounts.AddFeedResult
 import com.jocmp.capy.common.TimeHelpers.nowUTC
 import com.jocmp.capy.common.UnauthorizedError
@@ -245,6 +248,63 @@ class MinifluxAccountDelegateTest {
 
         val enclosures = EnclosureRecords(database).findByArticle(vergeArticle.id.toString())
         assertEquals(expected = 1, actual = enclosures.size)
+    }
+
+    @Test
+    fun refresh_hidesCategoryFromGlobalListsButKeepsItsArticles() = runTest {
+        val now = nowUTC().toOffsetDateTime()
+        val hiddenEntry = arsTechnicaArticle.copy(published_at = now.toString(), starred = true)
+        val visibleEntry = vergeArticle.copy(
+            published_at = now.minusMinutes(1).toString(),
+            status = EntryStatus.UNREAD,
+        )
+        val hiddenID = hiddenEntry.id.toString()
+        val visibleID = visibleEntry.id.toString()
+        val hiddenCategory = category.copy(hide_globally = true)
+        coEvery { miniflux.feeds() } returnsMany listOf(
+            Response.success(listOf(arsTechnicaFeed.copy(category = hiddenCategory), vergeFeed)),
+            Response.success(feeds),
+        )
+        coEvery { miniflux.icon(1) } returns
+            Response.success(IconData(id = 1, data = "image/png;base64,abc", mime_type = "image/png"))
+        coEvery { miniflux.entries(starred = true, limit = 250, offset = 0) } returns
+            Response.success(EntryResultSet(total = 1, entries = listOf(hiddenEntry)))
+        coEvery { miniflux.entries(status = EntryStatus.UNREAD.value, limit = 250, offset = 0) } returns
+            Response.success(EntryResultSet(total = 2, entries = listOf(hiddenEntry, visibleEntry)))
+        coEvery {
+            miniflux.entries(
+                limit = 250,
+                offset = 0,
+                order = "published_at",
+                direction = "desc",
+                changedAfter = any(),
+            )
+        } returnsMany listOf(
+            Response.success(EntryResultSet(total = 2, entries = listOf(hiddenEntry, visibleEntry))),
+            Response.success(EntryResultSet(total = 0, entries = emptyList())),
+        )
+
+        delegate.refresh(ArticleFilter.default()).getOrThrow()
+
+        val records = ArticleRecords(database)
+        val unread = ArticleFilter.Articles(ArticleStatus.UNREAD)
+        val sortOrder = SortOrder.NEWEST_FIRST
+        for (order in SortOrder.entries) {
+            val global = records.byStatus.all(ArticleStatus.ALL, limit = 10, offset = 0, sortOrder = order)
+            assertEquals(listOf(visibleID), global.executeAsList().map { it.id })
+        }
+        assertEquals(1L, records.byStatus.count(ArticleStatus.UNREAD).executeAsOne())
+        assertEquals(1L, records.countToday(ArticleStatus.UNREAD))
+        assertEquals(1L, records.byStatus.count(ArticleStatus.STARRED).executeAsOne())
+        assertEquals(listOf(visibleID), records.unreadArticleIDs(unread, MarkRead.All, sortOrder, query = null))
+        assertEquals(null to null, records.neighbors(unread, sortOrder, since = now, articleID = visibleID))
+        val folder = ArticleFilter.Folders(category.title, ArticleStatus.UNREAD)
+        assertEquals(listOf(hiddenID), records.unreadArticleIDs(folder, MarkRead.All, sortOrder, query = null))
+
+        delegate.refresh(ArticleFilter.default()).getOrThrow()
+
+        assertEquals(2L, records.byStatus.count(ArticleStatus.UNREAD).executeAsOne())
+        assertEquals(hiddenID to null, records.neighbors(unread, sortOrder, since = now, articleID = visibleID))
     }
 
     @Test
@@ -563,7 +623,7 @@ class MinifluxAccountDelegateTest {
     @Test
     fun updateFeed_modifyCategoryToExisting() = runTest {
         val feed = feedFixture.create(folderNames = listOf("Tech"))
-        val newCategory = Category(id = 2, title = "News", user_id = 100)
+        val newCategory = Category(id = 2, title = "News", user_id = 100, hide_globally = true)
 
         coEvery {
             miniflux.categories()
@@ -574,13 +634,15 @@ class MinifluxAccountDelegateTest {
                 feedID = feed.id.toLong(),
                 request = UpdateFeedRequest(title = feed.title, category_id = newCategory.id)
             )
-        }.returns(Response.success(vergeFeed))
+        }.returns(Response.success(vergeFeed.copy(category = newCategory)))
 
         delegate.updateFeed(
             feed = feed,
             title = feed.title,
             folderTitles = listOf("News"),
         ).getOrThrow()
+
+        assertTrue(database.feedsQueries.find(feed.id).executeAsOne().hide_globally)
 
         val allTaggings = database.taggingsQueries
             .findFeedTaggingsToDelete(feedID = feed.id, excludedNames = emptyList())

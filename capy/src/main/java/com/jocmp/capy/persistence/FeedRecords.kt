@@ -92,6 +92,7 @@ internal class FeedRecords(private val database: Database) {
             priority = priority,
             itunes_image_url = itunesImageURL,
             read_later = readLater,
+            hide_globally = false,
         )
 
         find(feedID)
@@ -205,6 +206,7 @@ internal class FeedRecords(private val database: Database) {
         etag: String? = null,
         lastModified: String? = null,
         conditionalGetRefreshedAt: Long? = null,
+        @Suppress("UNUSED_PARAMETER") hideGlobally: Boolean = false,
         folderName: String? = "",
         expanded: Boolean? = false,
     ) = Feed(

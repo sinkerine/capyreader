@@ -213,16 +213,23 @@ internal class MinifluxAccountDelegate(
             findOrCreateCategory(folderTitle)
         }
 
-        miniflux.updateFeed(
+        val updatedFeed = miniflux.updateFeed(
             feedID = feed.id.toLong(),
             request = UpdateFeedRequest(title = title, category_id = categoryId)
-        ).orThrow()
+        ).orThrow().body()
 
         database.transactionWithErrorHandling {
             feedRecords.update(
                 feedID = feed.id,
                 title = title,
             )
+
+            if (updatedFeed != null) {
+                database.feedsQueries.updateHideGlobally(
+                    feedID = feed.id,
+                    hideGlobally = updatedFeed.category?.hide_globally == true,
+                )
+            }
 
             if (categoryId != null) {
                 folderTitles.forEach { folderTitle ->
@@ -503,6 +510,7 @@ internal class MinifluxAccountDelegate(
             priority = null,
             itunes_image_url = null,
             read_later = false,
+            hide_globally = feed.category?.hide_globally == true,
         )
 
         feed.category?.let { category ->
