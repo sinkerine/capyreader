@@ -31,6 +31,7 @@ class OfflineAccountDelegate(private val database: Database) : AccountDelegate {
                 priority = null,
                 itunes_image_url = null,
                 read_later = false,
+                hide_globally = false,
             )
 
             articles.forEach(::insert)

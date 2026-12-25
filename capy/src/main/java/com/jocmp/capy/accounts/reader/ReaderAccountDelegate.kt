@@ -322,6 +322,7 @@ internal class ReaderAccountDelegate(
             priority = subscription.frssPriority,
             itunes_image_url = null,
             read_later = false,
+            hide_globally = false,
         )
 
         upsertTaggings(subscription)
